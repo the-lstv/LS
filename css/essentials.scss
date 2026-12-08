@@ -1171,3 +1171,82 @@ ls-select ls-option, ls-select option, ls-select optgroup {
         border-bottom: 3px solid var(--accent);
     }
 }
+
+
+/**
+  -- Part: custom text inputs
+*/
+
+
+.ls-custom-input-container {
+    position: relative;
+    min-height: var(--ls-text-size);
+    min-width: 80px;
+    cursor: text;
+}
+
+.ls-custom-input-content-container {
+    pointer-events: none;
+    position: absolute;
+    overflow: hidden;
+    z-index: 1;
+    inset: 0;
+}
+
+.ls-custom-input, .ls-custom-input-content-container, .ls-custom-input-container {
+    font-family:    var(--ls-monospace-font, "monospace") !important;
+    letter-spacing: var(--ls-letter-spacing) !important;
+    line-height:    var(--ls-text-size) !important;
+    font-size:      var(--ls-text-size) !important;
+    height: 100%;
+}
+
+.ls-custom-input-focusing-element {
+    &:not(.focused) .ls-custom-input-caret {
+        outline: 1px solid var(--accent-50);
+    }
+
+    &:not(.focused) .ls-custom-input-selection {
+        display: none;
+    }
+
+    &.selection .ls-custom-input-selection {
+        display: block;
+    }
+
+    &.selection .ls-custom-input-caret {
+        display: none;
+    }
+
+    &.focused .ls-custom-input-caret {
+        background-color: var(--accent-50);
+    }
+
+    &.focused .ls-custom-input-caret.blink {
+        background-color: var(--accent-mix-80);
+    }
+}
+
+.ls-custom-input-caret, .ls-custom-input-selection {
+    position: absolute;
+    top: 0;
+    height: var(--ls-text-size);
+    width: var(--ls-font-width);
+    z-index: 1;
+}
+
+.ls-custom-input-hint {
+    opacity: .5;
+    position: relative;
+    z-index: 2;
+}
+
+.ls-custom-input-text {
+    white-space: pre;
+    position: relative;
+    z-index: 2;
+}
+
+.ls-custom-input-selection {
+    background-color: var(--accent-mix-80);
+}

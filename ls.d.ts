@@ -70,6 +70,7 @@ interface LSModules {
     readonly Tree            : typeof import("./js/tree.mjs").default;
     readonly WindowManager   : typeof import("./js/windowmanager.mjs").WindowManager;
     readonly Window          : typeof import("./js/windowmanager.mjs").Window;
+    readonly CustomTextField : typeof import("./js/customtextfield.mjs").default;
 }
 
 declare const LS   : typeof import("./ls.mjs").default & LSModules;

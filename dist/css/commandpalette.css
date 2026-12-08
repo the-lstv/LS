@@ -10,28 +10,9 @@
   width: 100%;
   cursor: text;
 }
-.ls-command-palette .textContainer {
-  min-height: var(--command-text-size);
-  position: relative;
+.ls-command-palette .ls-custom-input-container {
   width: 100%;
-}
-.ls-command-palette:not(.focused) .command-caret {
-  outline: 1px solid var(--accent-50);
-}
-.ls-command-palette:not(.focused) .command-selection {
-  display: none;
-}
-.ls-command-palette.selection .command-selection {
-  display: block;
-}
-.ls-command-palette.selection .command-caret {
-  display: none;
-}
-.ls-command-palette.focused .command-caret {
-  background-color: var(--accent-50);
-}
-.ls-command-palette.focused .command-caret.blink {
-  background-color: var(--accent-mix-80);
+  height: 100%;
 }
 
 .ls-command-palette-wrapper {
@@ -39,6 +20,10 @@
   align-items: center;
   justify-content: space-between;
   user-select: none;
+}
+
+.ls-command-palette-wrapper, .completion-menu {
+  font-family: var(--ls-monospace-font, "monospace") !important;
 }
 
 #topOverlay {
@@ -54,11 +39,7 @@
   align-items: center;
   gap: 10px;
   top: var(--topOffset);
-  --command-text-size: 1.2rem;
-}
-
-.ls-command-palette-wrapper, .command-input, .ls-command-palette .textContainer, #commandTerminal {
-  font-family: "JetBrains Mono", "IBM Plex Mono", monospace !important;
+  --ls-text-size: 1.2rem;
 }
 
 .ls-command-palette-buttons {
@@ -66,11 +47,6 @@
   align-items: center;
   gap: 4px;
   padding: 0 8px;
-}
-
-.command-input, .ls-command-palette .textContainer {
-  font-size: var(--command-text-size);
-  line-height: var(--command-text-size);
 }
 
 #commandTerminal, .ls-command-palette-wrapper {
@@ -110,24 +86,6 @@
 .terminal-line.level-fatal {
   color: red;
   font-weight: bold;
-}
-
-.command-input {
-  opacity: 0;
-  position: absolute !important;
-  inset: 0;
-  margin: 0 !important;
-  border: none !important;
-  padding: 0 !important;
-  z-index: 10;
-  top: -8px;
-}
-
-.command-caret, .command-selection {
-  position: absolute;
-  top: 0;
-  height: var(--command-text-size);
-  width: 9.6px;
 }
 
 .completion-menu {
@@ -190,20 +148,6 @@
 
 [ls-theme=light] .completion-item.selected, [data-ls-theme=light] .completion-item.selected {
   background-color: var(--surface-0);
-}
-
-.command-hint {
-  opacity: 0.5;
-}
-
-.command-text {
-  white-space: pre;
-  position: relative;
-  z-index: 1;
-}
-
-.command-selection {
-  background-color: var(--accent-mix-80);
 }
 
 /*# sourceMappingURL=commandpalette.css.map */

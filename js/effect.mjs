@@ -180,6 +180,29 @@ class EffectManager extends LS.Component {
                 }
             }
         });
+
+        // this.addExternalEventListener(document, "contextmenu", (event) => {
+        //     const target = event.target.closest("[data-ls-effect]");
+        //     if (!target || !(target instanceof HTMLElement)) return;
+
+        //     const effects = (target.getAttribute("data-ls-effect") || "").split(",").filter(Boolean);
+        //     if(!effects || effects.length < 1) return;
+
+        //     for(let i = 0; i < effects.length; i++) {
+        //         const effectString = effects[i];
+
+        //         let [effectName, options] = effectString.split(":");                    
+        //         const effect = this.effects.get(effectName);
+        //         if(!effect) continue;
+
+        //         options = this.parseOptions(options);
+
+        //         const effectData = { options };
+        //         if(typeof effect.contextmenu === "function") {
+        //             effect.contextmenu.call(target, event, effectData);
+        //         }
+        //     }
+        // });
     }
 
     releaseAll(event, _destroying = false) {

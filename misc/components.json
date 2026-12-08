@@ -33,7 +33,8 @@
         "effect",
         "gl-text",
         "gl-extras",
-        "progress"
+        "progress",
+        "customtextfield"
     ],
     "css": [
         "flat",

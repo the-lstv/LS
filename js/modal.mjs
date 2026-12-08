@@ -49,6 +49,10 @@ class Modal extends LS.Component {
     constructor(options = {}, template = {}) {
         super();
 
+        if(options instanceof HTMLElement) {
+            options = { content: options };
+        }
+
         this.options = this.constructor.defaults(options);
         this.container = this.constructor.TEMPLATE({
             inner: this.options.content || null,
@@ -373,6 +377,23 @@ class Modal extends LS.Component {
                 resolve();
             });
         });
+    }
+
+    /**
+     * Special kind of modal used to show an onging task to the user.
+     * Offers an IO stream with ANSII coloring support, given that CommandPalette is preset
+     */
+    static createTaskModal(options = {}){
+        const modal = new LS.Modal({
+            content: LS.Create({
+                inner: [
+                    { emmet: ".ls-modal-body.terminal-output" },
+                    { emmet: ".ls-modal-footer>div.loading-indicator[data-ls-state=loading]+{{:message}}", data: { message: options.message } }
+                ]
+            })
+        }, options.modalOptions);
+
+        return modal;
     }
 
     static TEMPLATE(d){'use strict';var e0=document.createElement("div");e0.tabIndex="0";e0.className="ls-modal";if(!!(d.inner)){e0.appendChild(LS.toNode(d.inner));}else{if(!!(d.title)){var e1=document.createElement("h2");e1.className="ls-modal-title";e1.append(LS.toNode(d.title));e0.appendChild(e1);}if(!!(d.content)){var e2=document.createElement("div");e2.className="ls-modal-body";e2.append(LS.toNode(d.content));e0.appendChild(e2);}if(!!(d.buttons)){var e3=document.createElement("div");e3.className="ls-modal-footer";var a4=d.buttons||[];for(const i5 of a4){var e6=document.createElement("button");e6.textContent=(i5.label) || ("Button");e6.onclick=(i5.onClick) || (i5.onclick) || (d.closeModal);e6.setAttribute("data-ls-accent",(i5.accent) || (null));e6.className=["ls-modal-button",i5.class].filter(Boolean).join(" ");e3.appendChild(e6);}e0.appendChild(e3);}}var __rootValue=e0;return{root:__rootValue};}

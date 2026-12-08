@@ -20,13 +20,13 @@
 /**
  * @typedef {Object} PaletteOptions
  * @property {Object} [logger] - Custom logger object with info/log/warn/error/fatal methods
- * @property {number} [fontWidth] - The width of a single character in the input element (used for caret positioning)
  * @property {HTMLElement} [container] - The wrapper element for the command palette (optional)
  * @property {HTMLElement} [textContainer] - The text display element (optional)
  * @property {HTMLElement} [inputElement] - The input element for the command palette (optional)
  * @property {HTMLElement} [menuElement] - The menu element for the command palette (optional)
  * @property {HTMLElement} [hintElement] - The hint element for the command palette (optional)
  * @property {HTMLElement} [iconElement] - The icon element for the command palette (optional)
+ * @property {TextFieldOptions} [textFieldOptions] - Text field options, eg. { fontWidth, font, }
  */
 
 /**
@@ -82,7 +82,6 @@ class CommandPalette extends LS.Component {
      * @type {Object.<string, CommandConfig>}
      */
     #commands = {};
-    #abortController = new AbortController();
 
     #fileInput  = null;
     #colorInput = null;
@@ -91,62 +90,8 @@ class CommandPalette extends LS.Component {
      * @type {CommandConfig[]}
      */
     #currentCompletions = [];
-    #autoCompletionIndex = 0;
     #execAutoCompletion = false;
     #currentPartLen = 0;
-
-    get autoCompletionIndex() {
-        return this.#autoCompletionIndex;
-    }
-
-    set autoCompletionIndex(value) {
-        const itemCount = this.#currentCompletions.length || 0;
-
-        value ||= 0;
-
-        if(value < 0) {
-            value = itemCount - 1;
-        } else if(value >= itemCount) {
-            value = 0;
-        }
-
-        const selectedItem = this.menuElement.querySelector('.completion-item.selected');
-        if (selectedItem) {
-            selectedItem.classList.remove('selected');
-        }
-
-        const completion = this.#currentCompletions[value];
-        if(completion) {
-            if(this.iconElement) {
-                this.iconElement.className = (completion && completion.icon) || this.options.defaultIcon;
-            }
-    
-            // Show hint
-            if(this.hintElement) {
-                const hintText = (completion?.name || completion?.value || "");
-                if(hintText && hintText.startsWith(this.getValue().trim())) {
-                    this.hintElement.textContent = (completion?.name || completion?.value || "").slice(this.#currentPartLen);
-                    this.hintElement.style.display = "inline";
-                } else {
-                    this.hintElement.style.display = "none";
-                }
-            }
-        } else {
-            this.hintElement.style.display = "none";
-        }
-
-        for (let i = 0; i < this.menuElement.children.length; i++) {
-            const child = this.menuElement.children[i];
-
-            // Stop if we reach hidden items
-            if (child.style.display === "none") break;
-
-            child.classList.toggle('selected', i === value);
-        }
-
-        this.#autoCompletionIndex = value;
-        this.#scrollToSelectedItem();
-    }
 
     /**
      * Creates a new CommandPalette instance
@@ -158,34 +103,11 @@ class CommandPalette extends LS.Component {
 
         this.options.defaultIcon ??= "bi-terminal";
         this.options.logger      ??= LS.DEFAULT_LOG_OUTPUT;
-        this.options.fontWidth   ??= 9.6 * 1.2;
 
-        this.isOpen = false;
-        this.StackRef = this;
-
-        // --- Elements
-        this.container = this.options.container  || LS.Create();
-        this.container.classList.add("ls-command-palette");
-
-        this.container.onclick = () => this.focus();
-
-        this.menuElement    = this.options.menuElement     || LS.Create(".completion-menu").addTo(this.container);
-        this.menuElement.style.display = "none";
-
-        this.iconElement    = this.options.iconElement     || LS.Create("i.command-icon", { class: this.options.defaultIcon }).addTo(this.container);
-
-        const textContainer = this.options.textContainer   || LS.Create(".textContainer").addTo(this.container);
-
-        this.selectionHighlight = this.options.selectionHighlight    ||
-            this.container?.querySelector('.command-selection')      || LS.Create("span.command-selection").addTo(textContainer);
-
-        this.caretElement = this.options.caretElement           ||
-            this.container?.querySelector('.command-caret')     || LS.Create("span.command-caret").addTo(textContainer);
-
-        this.textDisplayElement = this.options.textDisplayElement ?? LS.Create("span.command-text").addTo(textContainer);
-        this.hintElement        = this.options.hintElement        ?? LS.Create("span.command-hint").addTo(textContainer);
-
-        this.inputElement       = this.options.inputElement       || LS.Create("input.command-input[type='text']", {
+        this.textFieldOptions              ??= {};
+        this.textFieldOptions.font         ??= "'IBM Plex Mono', 'JetBrains Mono', monospace";
+        this.textFieldOptions.textSize     ??= "1.2rem";
+        this.textFieldOptions.input        ??= this.options.inputElement || LS.Create("input[type='text']", {
             attributes: {
                 autocomplete: "off",
                 autocorrect: "off",
@@ -193,9 +115,81 @@ class CommandPalette extends LS.Component {
                 spellcheck: "off",
                 "aria-label": "Command Palette Input"
             }
-        }).addTo(textContainer);
+        });
 
-        this.#setupHandlers();
+        this.textFieldOptions.keydownHandler ??= (event) => {
+            let preventDefault = true;
+
+            switch (event.key) {
+                case 'Enter':
+                    if (this.isMenuVisible && this.#currentCompletions.length > 0) {
+                        this.#acceptCompletion();
+                    } else {
+                        this.execute();
+                    }
+                    break;
+
+                case 'Tab':
+                    this.#acceptCompletion();
+                    break;
+
+                case 'ArrowDown':
+                    this.autoCompletionIndex++;
+                    break;
+
+                case 'ArrowUp':
+                    this.autoCompletionIndex--;
+                    break;
+
+                case 'Escape':
+                    if (this.isMenuVisible) {
+                        this.hideCompletions();
+                    } else {
+                        this.close();
+                    }
+                    break;
+
+                default:
+                    preventDefault = false;
+                    break;
+            }
+
+            if (preventDefault) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        };
+
+        this.textFieldOptions.changeHandler           = ()  => ((this.textField && this.autoCompletion()), undefined);
+
+        this.isOpen = false;
+        this.StackRef = this;
+
+        // --- Elements
+        this.container = this.options.container || LS.Create();
+        this.container.classList.add("ls-command-palette");
+
+        this.textFieldOptions.focusElement             = this.container;
+        this.textFieldOptions.completionCountCallback  = ()  => this.#currentCompletions.length;
+        this.textFieldOptions.completionGetCallback    = (i) => this.#currentCompletions[i];
+        this.textFieldOptions.completionAcceptCallback = ()  => this.#acceptCompletion();
+
+        this.container.onclick = () => this.focus();
+
+        this.iconElement    = this.options.iconElement     || LS.Create("i.command-icon", { class: this.options.defaultIcon }).addTo(this.container);
+
+        // --- Text field & events
+        this.textField = new LS.CustomTextField(this.textFieldOptions);
+        this.textField.input = this.textField.input;
+
+        this.container.style.setProperty("--ls-monospace-font", this.textField.font);
+        this.container.style.setProperty("--ls-font-width", this.textField.fontWidth + "px");
+
+        const eventOpt = { signal: this.textField.abortController.signal };
+
+        this.textField.input.addEventListener('focus',   ()  => this.autoCompletion(), eventOpt);
+
+        this.container.appendChild(this.textField.container);
     }
 
     /**
@@ -219,6 +213,7 @@ class CommandPalette extends LS.Component {
 
         this.isOpen = false;
         LS.Stack.remove(this.StackRef);
+        this.hideCompletions();
         this.blur();
     }
 
@@ -226,10 +221,8 @@ class CommandPalette extends LS.Component {
      * Shows the completions menu
      */
     showCompletions() {
-        if (this.menuElement) {
-            this.menuElement.style.display = "flex";
-        }
-        this.#updateMenuPosition();
+        LS.CustomTextField.completionMenu.currentTextField = this.textField;
+        LS.CustomTextField.completionMenu.show();
     }
 
     /**
@@ -237,33 +230,23 @@ class CommandPalette extends LS.Component {
      */
     hideCompletions() {
         this.#currentCompletions.length = 0;
-        if (this.menuElement) {
-            this.menuElement.style.display = "none";
-        }
-
-        if(this.hintElement) {
-            this.hintElement.style.display = "none";
-        }
+        this.textField.hideHint();
+        LS.CustomTextField.completionMenu.hide();
     }
 
     get isMenuVisible() {
-        return this.menuElement?.style.display !== "none";
+        return LS.CustomTextField.completionMenu.isVisible;
     }
 
     /**
      * Focuses the command input
      */
     focus() {
-        if (this.inputElement) {
-            this.inputElement.focus();
-        }
-        this.#updateCaretPosition();
+        this.textField.focus();
     }
-
+    
     blur() {
-        if (this.inputElement) {
-            this.inputElement.blur();
-        }
+        this.textField.blur();
     }
 
     /**
@@ -276,18 +259,15 @@ class CommandPalette extends LS.Component {
     }
 
     setValue(value) {
-        if (this.inputElement) {
-            this.inputElement.value = value;
-            this.#handleInput();
-        }
+        this.textField && this.textField.setValue(value);
     }
 
     getValue() {
-        return this.inputElement?.value || "";
+        return this.textField? this.textField.getValue(): "";
     }
 
     clearValue() {
-        this.setValue("");
+        this.textField && this.textField.setValue("");
     }
 
     /**
@@ -299,6 +279,8 @@ class CommandPalette extends LS.Component {
     async execute(value = null, clear = true, dataOnly = false) {
         value ??= this.getValue();
         const { command, args, segments, currentPart, rootLevel } = this.#locateCommand(value);
+
+        this.textField.currentPart = currentPart;
 
         if(clear) {
             this.clearValue();
@@ -625,100 +607,6 @@ class CommandPalette extends LS.Component {
         return results.sort((a, b) => b.score - a.score).map(r => r.candidate);
     }
 
-    #setupHandlers() {
-        if (!this.inputElement) return;
-
-        const eventOpt = { signal: this.#abortController.signal };
-
-        this.inputElement.addEventListener('input',   ()  => this.#handleInput(),         eventOpt);
-        this.inputElement.addEventListener('keydown', (e) => this.#handleKeyDown(e),      eventOpt);
-        this.inputElement.addEventListener('keyup',   ()  => this.#updateCaretPosition(), eventOpt);
-        this.inputElement.addEventListener('select',  ()  => this.#updateCaretPosition(), eventOpt);
-        this.inputElement.addEventListener('mouseup', ()  => this.#updateCaretPosition(), eventOpt);
-        this.inputElement.addEventListener('scroll',  ()  => this.#updateCaretPosition(), eventOpt);
-
-        this.inputElement.addEventListener('focus',   ()  => { this.container?.classList.add('focused'); this.autoCompletion(); },    eventOpt);
-        this.inputElement.addEventListener('blur',    ()  => this.container?.classList.remove('focused'), eventOpt);
-
-        // Is this necessary?
-        this.inputElement.addEventListener('touchend', () => {
-            this.requestAnimationFrame(() => this.#updateCaretPosition());
-        }, eventOpt);
-
-        document.addEventListener('selectionchange', () => {
-            if (document.activeElement === this.inputElement) {
-                this.#updateCaretPosition();
-            }
-        }, eventOpt);
-
-        eventOpt.passive = true;
-
-        document.addEventListener('pointerdown', (e) => {
-            if (!this.isMenuVisible) return;
-            if(!this.container?.contains(e.target)) return this.hideCompletions();
-
-            const item = e.target.closest('.completion-item');
-            if(!item) return;
-
-            const index = parseInt(item.dataset.index);
-            if(!isNaN(index)) {
-                this.autoCompletionIndex = index;
-                this.#acceptCompletion();
-            }
-        }, eventOpt);
-    }
-
-    #handleKeyDown(event) {
-        let preventDefault = true;
-
-        switch (event.key) {
-            case 'Enter':
-                if (this.isMenuVisible && this.#currentCompletions.length > 0) {
-                    this.#acceptCompletion();
-                } else {
-                    this.execute();
-                }
-                break;
-
-            case 'Tab':
-                this.#acceptCompletion();
-                break;
-
-            case 'ArrowDown':
-                this.autoCompletionIndex++;
-                break;
-
-            case 'ArrowUp':
-                this.autoCompletionIndex--;
-                break;
-
-            case 'Escape':
-                if (this.isMenuVisible) {
-                    this.hideCompletions();
-                } else {
-                    this.close();
-                }
-                break;
-
-            default:
-                preventDefault = false;
-                break;
-        }
-
-        if (preventDefault) {
-            event.preventDefault();
-            event.stopPropagation();
-        }
-
-        requestAnimationFrame(() => this.#updateCaretPosition());
-    }
-
-    #handleInput() {
-        this.#updateTextDisplay();
-        this.autoCompletion();
-        this.#updateCaretPosition();
-    }
-
     /**
      * Parses and locates the command in the command tree based on the input value including aliases.
      * @param {string} inputValue Command string.
@@ -770,6 +658,7 @@ class CommandPalette extends LS.Component {
         }
 
         this.#currentPartLen = currentPart?.length || 0;
+        this.textField.currentPart = currentPart.trim();
 
         // todo: better handling for argument suggestions
         if(
@@ -799,6 +688,8 @@ class CommandPalette extends LS.Component {
 
         this.#currentCompletions.length = 0;
 
+        LS.CustomTextField.completionMenu.currentTextField = this.textField;
+
         let required = 0;
         for (let i = 0; i < matches.length; i++) {
             const match = matches[i];
@@ -809,91 +700,21 @@ class CommandPalette extends LS.Component {
             }
 
             this.#currentCompletions.push(item);
-
-            this.#updateMenuItem(item, required);
+            LS.CustomTextField.completionMenu.update(item, required);
             required++;
         }
 
-        let removed = 0;
-        for(let i = this.menuElement.children.length - 1; i >= required; i--) {
-            const child = this.menuElement.children[i];
-
-            // Keep up to 5 hidden items as an extra buffer to avoid creating/removing elements.
-            if(removed <= 5) {
-                child.style.display = "none";
-            } else {
-                this.menuElement.removeChild(child);
-            }
-            removed++;
-        }
-
-        if(required === 0) {
-            this.hideCompletions();
-        } else {
-            this.autoCompletionIndex = 0;
-            this.showCompletions();
-        }
-    }
-
-    #updateMenuItem(command, index) {
-        const menuItem = this.menuElement.children[index] || LS.Create("div.completion-item", {
-            inner: [
-                { tag: "i" },
-                { tag: "span" },
-                { tag: "span", class: "completion-description" },
-            ]
-        }).addTo(this.menuElement);
-
-        menuItem.children[0].className   = command.icon || this.options.defaultIcon;
-        menuItem.children[1].textContent = command.name;
-        menuItem.children[2].textContent = command.description? ` - ${command.description}` : '';
-
-        menuItem.setAttribute("data-ls-accent", command.accentColor || '');
-        menuItem.classList.toggle("has-accent", !!command.accentColor);
-
-        menuItem.style.display = "flex";
-        menuItem.dataset.index = index;
-        return menuItem;
-    }
-
-    #updateMenuPosition() {
-        const fontWidth = this.options.fontWidth;
-        if (!this.menuElement || !this.inputElement) return;
-
-        const scrollLeft = this.inputElement.scrollLeft || 0;
-        const anchor = Math.max(0, ((this.inputElement.selectionEnd || 0) * fontWidth) - scrollLeft);
-
-        const inputRect = this.inputElement.getBoundingClientRect();
-        const viewportWidth = window.innerWidth;
-        const menuWidth = Math.min(600, viewportWidth - 20); // Max ?px or viewport - padding
-
-        let menuLeft = anchor;
-        if (inputRect.left + anchor + menuWidth > viewportWidth) {
-            // Menu would overflow right, adjust position
-            menuLeft = Math.max(0, viewportWidth - inputRect.left - menuWidth - 10);
-        }
-
-        this.menuElement.style.transform = `translateX(${menuLeft}px)`;
-        this.menuElement.style.maxWidth = `${menuWidth}px`;
-    }
-
-    #updateTextDisplay() {
-        // todo:
-        if (this.textDisplayElement) {
-            this.textDisplayElement.textContent = this.getValue();
-        }
+        LS.CustomTextField.completionMenu.flush(required);
     }
 
     #acceptCompletion(index = this.autoCompletionIndex) {
-        if (!this.menuElement) return;
-
         // Execute next if auto-completion is at the end
         this.#execAutoCompletion = true;
 
         const completion = this.#currentCompletions[index];
         if (!completion) return;
 
-        const parts = this.splitCommand(this.inputElement.value, true);
+        const parts = this.splitCommand(this.textField.value, true);
         parts[parts.length - 1] = completion.value || completion.name;
 
         const cleaned = parts.join(' ').trimEnd();
@@ -976,58 +797,10 @@ class CommandPalette extends LS.Component {
         }
     }
 
-    #scrollToSelectedItem() {
-        if (!this.menuElement) return;
-
-        const selectedItem = this.menuElement.querySelector('.completion-item.selected');
-        if (selectedItem) {
-            selectedItem.scrollIntoView({
-                block: 'center',
-                inline: 'nearest',
-                behavior: 'smooth'
-            });
-        }
-    }
-
-    #updateCaretPosition() {
-        if (!this.inputElement) return;
-
-        const fontWidth = this.options.fontWidth;
-        const selectionStart = this.inputElement.selectionStart ?? 0;
-        const selectionEnd = this.inputElement.selectionEnd ?? 0;
-        const hasSelection = selectionEnd !== selectionStart;
-        const scrollLeft = this.inputElement.scrollLeft || 0;
-
-        if (this.caretElement) {
-            this.caretElement.style.transform = `translateX(${Math.max(0, (selectionEnd * fontWidth) - scrollLeft)}px)`;
-        }
-
-        if (this.selectionHighlight) {
-            if (hasSelection) {
-                const selectionLeft = Math.max(0, (selectionStart * fontWidth) - scrollLeft);
-                const selectionWidth = Math.max(0, (selectionEnd - selectionStart) * fontWidth);
-                this.selectionHighlight.style.transform = `translateX(${selectionLeft}px)`;
-                this.selectionHighlight.style.width = `${selectionWidth}px`;
-            } else {
-                this.selectionHighlight.style.width = '0';
-            }
-        }
-
-        if (this.container) {
-            this.container.classList.toggle('selection', hasSelection);
-        }
-    }
-
     destroy() {
-        this.inputElement = null;
-        this.menuElement = null;
-        this.hintElement = null;
+        this.textField.destroy();
         this.iconElement = null;
-        this.textDisplayElement = null;
-        this.caretElement = null;
-        this.selectionHighlight = null;
 
-        this.#abortController.abort();
         this.#commands = null;
         this.options = null;
         this.StackRef = null;

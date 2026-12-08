@@ -1019,7 +1019,20 @@ class Input {
         range: "ls-range",
     }
 
-    constructor(type, options) {
+    static INPUT_VALUE_DESCRIPTOR = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value'
+    );
+
+    static TEXTAREA_VALUE_DESCRIPTOR = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value'
+    );
+
+    _getter = null;
+    _setter = null;
+
+    constructor(type, options, group) {
         if(typeof type === "object") {
             options = type;
             type = options.type;
@@ -1040,15 +1053,20 @@ class Input {
 
         this.userData = options?.userData || null;
 
-        this.isBinary = false;
-        this.isText = false;
+        this.isBinary  = false;
+        this.isText    = false;
+        this.isNumeric = false;
+
+        this.__normalizesValue = false;
+
+        if(group) group.add(this);
 
         this.createElement();
         this.reset(); // Set default value
     }
 
     processChange(isFinal = false) {
-        let value = this.value;
+        let value = this.getValue(true);
 
         if(this.isBinary) value = !!value;
         if(this.inputType === "number") value = parseFloat(value);
@@ -1069,6 +1087,14 @@ class Input {
         if(typeof this.options.callback === "function") {
             this.options.callback(value, isFinal);
         }
+
+        if(this.textField) {
+            this.textField?.onInput?.();
+        }
+
+        if(typeof this._setter === "function") {
+            this._setter(value, true);
+        }
     }
 
     createElement() {
@@ -1076,8 +1102,13 @@ class Input {
 
         const tagName = Input.ELEMENT_MAP[type] || "input";
 
-        this.isBinary = type === "checkbox" || type === "radio" || type === "switch";
-        this.isText = type === "text" || type === "textarea";
+        this.isBinary  = type === "checkbox" || type === "radio"    || type === "switch" || type === "toggle";
+        this.isText    = type === "text"     || type === "textarea";
+        this.isNumeric = type === "number"   || type === "knob"     || type === "angle";
+
+        const isHTMLInput = (tagName === "input" || tagName === "textarea");
+
+        const htmlInputType = type === "angle"? "number": type === "textarea"? null: this.isBinary? type === "radio" ? "radio" : "checkbox" : type;
 
         if(tagName !== "ls-select" && typeof this.options.options === "object") {
             const opt = this.options.options ?? {};
@@ -1089,9 +1120,10 @@ class Input {
 
             switch (tagName) {
                 case "ls-knob":
+                    // -- Construct with custom options
                     this.inputElement = new LS.Knob(opt).element;
                     break;
-            
+
                 default:
                     console.warn("No constructor for input type " + tagName)
                     break;
@@ -1101,14 +1133,14 @@ class Input {
         if(!this.inputElement) this.inputElement = LS.Create({
             tag: tagName,
             options: this.options.options || null,
-            
-            ...(this.options.placeholder? { placeholder: this.options.placeholder }: null),
-            ...(type === "textarea"? null: { type: this.isBinary? type === "radio" ? "radio" : "checkbox" : type }),
 
-            min:  this.options.min  ?? null,
-            max:  this.options.max  ?? null,
-            step: this.options.step ?? null
+            ...(this.options.placeholder && { placeholder: this.options.placeholder }),
+            ...(htmlInputType && { type: htmlInputType })
         });
+
+        if(typeof this.options.min  === "number") this.inputElement.setAttribute("min",  this.options.min);
+        if(typeof this.options.max  === "number") this.inputElement.setAttribute("max",  this.options.max);
+        if(typeof this.options.step === "number") this.inputElement.setAttribute("step", this.options.step);
 
         // Assign attributes
         if(typeof this.options.attributes === "object") this.inputElement.attrAssign(this.options.attributes);
@@ -1116,7 +1148,19 @@ class Input {
         // Set class
         this.inputElement.className = (this.options.className || "") + (type === "select" ? " clear" : "");
 
-        // Event listeners
+        // --- Change listeners
+        const self = this;
+        if(isHTMLInput) {
+            const desc = tagName === "textarea"? Input.TEXTAREA_VALUE_DESCRIPTOR: Input.INPUT_VALUE_DESCRIPTOR;
+
+            Object.defineProperty(this.inputElement, 'value', {
+                get() { return desc.get.call(self.inputElement); },
+                set(value)   { value = self.normalizeValue(value); desc.set.call(self.inputElement, value); self.processChange(true); }
+            });
+
+            this.__normalizesValue = true;
+        }
+
         this.inputElement.addEventListener("input", () => {
             this.processChange(false);
         });
@@ -1133,6 +1177,7 @@ class Input {
         if(this.options.width && this.options.width.endsWith("%") && tagName === "textarea") {
             this.inputElement.style.resize = "vertical";
         }
+
         if(this.options.height   ) this.inputElement.style.height    = toCSSSize(this.options.height);
         if(this.options.minWidth ) this.inputElement.style.minWidth  = toCSSSize(this.options.minWidth);
         if(this.options.minHeight) this.inputElement.style.minHeight = toCSSSize(this.options.minHeight);
@@ -1167,21 +1212,101 @@ class Input {
         }
 
         this.value = this.options.value ?? this.default;
+
+        if(this.options.customTextFieldOptions && isHTMLInput) {
+            if(!LS.CustomTextField) {
+                throw new Error("LS.CustomTextField has not been included but is requested by an instance of LS.Input");
+            }
+
+            // We can watch the input here ourselves
+            this.textField = new LS.CustomTextField(this.inputElement, { ...this.options.customTextFieldOptions, watchInput: false });
+            delete this.options.customTextFieldOptions;
+
+            if(this.element === this.inputElement) this.element = this.textField.container;
+        }
+
+        const group = this.groupScope;
+        if(group) {
+            if(group.options.contextMenu instanceof LS.Menu) {
+                LS.Menu.contextMenuBindings.set(this.element, group.options.contextMenu);
+                this.element.classList.add('ls-menu-adjacent-context');
+            }
+        }
+
+        LS.quickEmit("input-created", this);
+    }
+
+    sync() {
+        this.setValue(this.getValue());
+    }
+
+    getValue(bypassGetter = false) {
+        let value = null;
+        if(!bypassGetter && typeof this._getter === "function") {
+            value = this._getter();
+        } else {
+            value = this.isBinary? this.inputElement.checked: this.inputElement.value;
+        }
+
+        if(this.isBinary) {
+            return !!value;
+        }
+
+        if(this.isNumeric) {
+            value = parseFloat(value);
+
+            if(this.inputType === "angle") {
+                return value * (Math.PI / 180);
+            }
+
+            return value;
+        }
+
+        return value;
+    }
+
+    normalizeValue(value) {
+        const vIsNumber = typeof value === "number";
+
+        if(LS.Color && this.inputType === "color" && vIsNumber) {
+            value = LS.Color.fromInt(value).hex; // todo: convert directly, no need to depend on LS.Color here
+        }
+
+        if(this.groupScope && typeof this.groupScope.options.setCallback === "function") {
+            value = this.groupScope.options.setCallback(this, value) ?? value;
+        }
+
+        if(typeof this.options.setCallback === "function") {
+            value = this.options.setCallback(value) ?? value;
+        }
+
+        if(this.isBinary) {
+            return !!value;
+        } else if(this.isNumeric) {
+            // hm, parseInt or Number()?
+            return vIsNumber? value: Number(value);
+        }
+
+        return value;
+    }
+
+    setValue(value) {
+        if(!this.__normalizesValue) value = this.normalizeValue(value);
+
+        if(this.isBinary) {
+            this.inputElement.checked = value;
+            return;
+        }
+
+        this.inputElement.value = value;
     }
 
     get value() {
-        if(this.isBinary) {
-            return this.inputElement.checked;
-        }
-        return this.inputElement.value;
+        return this.getValue();
     }
 
-    set value(val) {
-        if(this.isBinary) {
-            this.inputElement.checked = !!val;
-        } else {
-            this.inputElement.value = val;
-        }
+    set value(value) {
+        this.setValue(value);
     }
 
     reset() {
@@ -1195,38 +1320,58 @@ class Input {
         }
     }
 
+    disconnectFromGroup(dcb = false) {
+        if(this.groupScope && !dcb) {
+            this.groupScope.remove(this);
+        }
+
+        this.group = null;
+        this.groupScope = null;
+    }
+
     destroy() {
+        LS.quickEmit("input-destroyed", this);
+
+        this.disconnectFromGroup();
+
+        if(this.textField) {
+            this.textField.destroy();
+            this.textField = null;
+        }
+
         if(this.element && this.element.parentNode) {
             this.element.remove();
         }
 
         this.element = null;
         this.options = null;
-        this.group = null;
-        this.groupScope = null;
     }
 }
 
 class InputGroup extends EventEmitter {
+    /**
+     * @type {Map<string, Input>}
+     */
+    inputs = new Map();
+
     constructor(id, inputs, options) {
         super();
-        this.inputs = new Set();
+
         this.id = id || LS.Misc.uuidv4();
 
         if(inputs) for(const input of inputs) {
             this.add(input);
         }
 
+        options ??= {};
+
         if(options) {
             this.options = options;
         }
-
-        options ??= {};
     }
 
-    create(...args) {
-        const input = new Input(...args);
-        this.add(input);
+    create(type, options) {
+        const input = new Input(type, options, this);
         return input;
     }
 
@@ -1237,20 +1382,17 @@ class InputGroup extends EventEmitter {
 
         input.group = this.id;
         input.groupScope = this;
-        this.inputs.add(input);
+        this.inputs.set(input.id, input);
     }
 
     reset() {
-        for(const input of this.inputs) {
+        for(const input of this.inputs.values()) {
             input.reset();
         }
     }
 
     get(inputId) {
-        for(const input of this.inputs) {
-            if(input.id === inputId) return input;
-        }
-        return null;
+        return this.inputs.get(inputId);
     }
 
     async updateData(data = undefined) {
@@ -1264,7 +1406,7 @@ class InputGroup extends EventEmitter {
                 }
             }
 
-            for(const input of this.inputs) {
+            for(const input of this.inputs.values()) {
                 const value = this.options.updateCallback(input, data);
                 if(value !== undefined) input.value = value;
             }
@@ -1292,17 +1434,21 @@ class InputGroup extends EventEmitter {
     }
 
     remove(input) {
-        if(this.inputs.has(input)) {
-            this.inputs.delete(input);
-            input.group = null;
-            input.groupScope = null;
+        if(this.inputs.has(input.id)) {
+            this.inputs.delete(input.id);
+            input.disconnectFromGroup(true);
         }
     }
 
-    destroy() {
-        for(const input of this.inputs) {
-            input.destroy();
+    destroy(destroyInputs = true) {
+        for(const input of this.inputs.values()) {
+            if(destroyInputs) {
+                input.destroy();
+            } else {
+                input.disconnectFromGroup();
+            }
         }
+
         this.inputs.clear();
     }
 }

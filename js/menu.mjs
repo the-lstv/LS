@@ -67,12 +67,20 @@ class Menu extends LS.Component {
                 }
             }
 
+            Menu.currentTarget = target;
+
             contextMenu.open(event.clientX, event.clientY);
+
+            contextMenu.once("close", () => {
+                Menu.currentTarget = null;
+            });
         });
     }
 
     static menus = new Set();
     static zIndexCounter = 10000;
+
+    static currentTarget = null;
 
     static DEFAULTS = LS.Util.staticDefaults({
         topLayer: true,
